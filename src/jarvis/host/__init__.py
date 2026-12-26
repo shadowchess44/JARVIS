@@ -27,6 +27,7 @@ from ..errors import ToolError
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
 NAME = "Windows" if IS_WINDOWS else "macOS" if IS_MAC else "Linux"
 SHELL_NAME = "PowerShell" if IS_WINDOWS else "zsh" if IS_MAC else "sh"
 KEYSTORE_NAME = ("Windows Credential Manager" if IS_WINDOWS else "the macOS Keychain" if IS_MAC
@@ -41,11 +42,20 @@ NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0
 
 if IS_WINDOWS:
     from . import _windows as _impl
+    mac = None  # type: ignore[assignment]
+    linux = None  # type: ignore[assignment]
 elif IS_MAC:
     from . import _macos as _impl
     from . import _macos as mac  # noqa: F401 - the macOS-only features, used by tools behind `if host.IS_MAC`
+    linux = None  # type: ignore[assignment]
+elif IS_LINUX:
+    from . import _linux as _impl
+    from . import _linux as linux  # noqa: F401 - the Linux-only features
+    mac = None  # type: ignore[assignment]
 else:
     _impl = None  # type: ignore[assignment]
+    mac = None  # type: ignore[assignment]
+    linux = None  # type: ignore[assignment]
 
 
 def unsupported(feature: str) -> ToolError:
