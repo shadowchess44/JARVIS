@@ -23,10 +23,6 @@ if host.IS_WINDOWS:
     import win32gui
     import win32process
 
-# ---------------------------------------------------------------------------------------------
-# Installed apps (Windows: Start menu, including Store apps; macOS: the Applications folders)
-# ---------------------------------------------------------------------------------------------
-
 _apps_cache: tuple[float, list[dict[str, str]]] | None = None
 _APPS_TTL = 600.0
 _NO_WINDOW = host.NO_WINDOW
@@ -38,6 +34,10 @@ def _load_apps() -> list[dict[str, str]]:
         return _apps_cache[1]
     if host.IS_MAC:
         apps = host.mac.list_apps()
+        _apps_cache = (time.monotonic(), apps)
+        return apps
+    if host.IS_LINUX:
+        apps = host.linux.list_apps()
         _apps_cache = (time.monotonic(), apps)
         return apps
     if not host.IS_WINDOWS:
@@ -94,9 +94,11 @@ def _open_app(a: AppQuery) -> dict:
     if not matches:
         raise ToolError(f"No installed app matches “{a.name}”.")
     best = matches[0]
-    # app_id comes from our own index, never from the model; passed as a single argv item (SEC-7).
     if host.IS_MAC:
         host.mac.launch_app(best["app_id"])
+        return {"opened": best["name"], "other_matches": [m["name"] for m in matches[1:]]}
+    if host.IS_LINUX:
+        subprocess.Popen(best["app_id"], shell=True)
         return {"opened": best["name"], "other_matches": [m["name"] for m in matches[1:]]}
     subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{best['app_id']}"], creationflags=_NO_WINDOW)
     return {"opened": best["name"], "other_matches": [m["name"] for m in matches[1:]]}
@@ -108,10 +110,6 @@ async def apps_open(a: AppQuery) -> dict:
     return await asyncio.to_thread(_open_app, a)
 
 
-# ---------------------------------------------------------------------------------------------
-# Windows
-# ---------------------------------------------------------------------------------------------
-
 _window_note = ""
 
 
@@ -119,6 +117,9 @@ def _windows() -> list[dict]:
     global _window_note
     if host.IS_MAC:
         rows, _window_note = host.mac.list_windows()
+        return rows
+    if host.IS_LINUX:
+        rows, _window_note = host.linux.list_windows()
         return rows
     if not host.IS_WINDOWS:
         raise host.unsupported("Window control")
@@ -150,7 +151,7 @@ def _windows() -> list[dict]:
       summary=lambda a: "List open windows")
 async def windows_list(_: NoArgs) -> list[dict] | dict:
     rows = await asyncio.to_thread(_windows)
-    if host.IS_MAC:
+    if host.IS_MAC or host.IS_LINUX:
         rows = [{k: w[k] for k in ("id", "title", "process", "minimized", "focused")} for w in rows]
         if _window_note:
             return {"windows": rows, "note": _window_note}
@@ -185,10 +186,12 @@ def _focus(a: WindowArgs) -> dict:
     if host.IS_MAC:
         host.mac.window_action(w, "focus")
         return {"focused": w["title"]}
+    if host.IS_LINUX:
+        host.linux.window_action(w, "focus")
+        return {"focused": w["title"]}
     hwnd = w["id"]
     if win32gui.IsIconic(hwnd):
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-    # Windows only lets the foreground process hand over focus; a synthetic Alt tap satisfies that rule.
     ctypes.windll.user32.keybd_event(0x12, 0, 0, 0)
     ctypes.windll.user32.keybd_event(0x12, 0, 2, 0)
     try:
@@ -213,6 +216,9 @@ def _set_state(a: WindowStateArgs) -> dict:
     if host.IS_MAC:
         host.mac.window_action(w, a.state)
         return {"window": w["title"], "state": a.state}
+    if host.IS_LINUX:
+        host.linux.window_action(w, a.state)
+        return {"window": w["title"], "state": a.state}
     cmd = {"minimize": win32con.SW_MINIMIZE, "maximize": win32con.SW_MAXIMIZE, "restore": win32con.SW_RESTORE}[a.state]
     win32gui.ShowWindow(w["id"], cmd)
     return {"window": w["title"], "state": a.state}
@@ -229,6 +235,9 @@ def _close(a: WindowArgs) -> dict:
     if host.IS_MAC:
         host.mac.window_action(w, "close")
         return {"close_requested": w["title"]}
+    if host.IS_LINUX:
+        host.linux.window_action(w, "close")
+        return {"close_requested": w["title"]}
     win32gui.PostMessage(w["id"], win32con.WM_CLOSE, 0, 0)
     return {"close_requested": w["title"]}
 
@@ -239,9 +248,7 @@ async def window_close(a: WindowArgs) -> dict:
     return await asyncio.to_thread(_close, a)
 
 
-# ---------------------------------------------------------------------------------------------
 # Browser
-# ---------------------------------------------------------------------------------------------
 
 class UrlArgs(Args):
     url: str = Field(..., min_length=4, max_length=2000, description="http(s) URL. A bare domain is treated as https.")
@@ -268,9 +275,7 @@ async def web_open(a: UrlArgs) -> dict:
     return {"opened": url}
 
 
-# ---------------------------------------------------------------------------------------------
 # Clipboard
-# ---------------------------------------------------------------------------------------------
 
 _CLIP_MAX = 20_000
 
@@ -303,9 +308,7 @@ async def clipboard_write(a: ClipWriteArgs) -> dict:
     return await asyncio.to_thread(_clip_write, a)
 
 
-# ---------------------------------------------------------------------------------------------
 # Power
-# ---------------------------------------------------------------------------------------------
 
 @tool("power_lock", f"Lock the computer (shows the {host.NAME} lock screen).", NoArgs, Tier.T1,
       summary=lambda a: "Lock the computer")
