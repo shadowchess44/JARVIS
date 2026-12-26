@@ -18,9 +18,13 @@ _ENV_PREFIX = "JARVIS_KEY_"
 
 
 def get_key(provider_id: str) -> str | None:
-    env = os.environ.get(_ENV_PREFIX + provider_id.upper())
-    if env:
-        return _remember(env)
+    env_names = [_ENV_PREFIX + provider_id.upper()]
+    if provider_id == "nvidia":
+        env_names = ["NVIDIA_NIM_API_KEY", "NVIDIA_API_KEY"] + env_names
+    for name in env_names:
+        env = os.environ.get(name)
+        if env:
+            return _remember(env)
     try:
         return _remember(keyring.get_password(KEYRING_SERVICE, provider_id) or None)
     except KeyringError as exc:
@@ -56,7 +60,7 @@ def set_key(provider_id: str, value: str | None) -> None:
     if provider_id == "email":
         value = value.replace(" ", "")  # app passwords are often shown in spaced groups
     if len(value) > 512 or any(ch.isspace() for ch in value):
-        raise ValueError("that does not look like a key or app password")
+        raise ValueError("that does not look like a key")
     keyring.set_password(KEYRING_SERVICE, provider_id, value)
     _remember(value)
 
